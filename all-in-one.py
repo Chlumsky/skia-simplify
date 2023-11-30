@@ -1,0 +1,194 @@
+
+import sys
+import os
+import re
+import shutil
+
+workDir = sys.argv[1] if len(sys.argv) > 1 else '.'
+
+# Build dependency tree
+reInclude = re.compile(r'#\s*include\s+[<"]([^>"]+)[>"]')
+allFiles = [ ]
+fileDeps = { }
+
+def parseIncludes(sourceCode):
+    includes = [ ]
+    matches = reInclude.findall(sourceCode)
+    for match in matches:
+        includes.append(match)
+    return includes
+
+def mapSourceDirectory(dirName):
+    dirPath = os.path.join(workDir, dirName)
+    for root, dirs, files in os.walk(dirPath):
+        for fileName in files:
+            if fileName.lower().endswith(('.h', '.hpp', '.c', '.cpp')):
+                filePath = os.path.join(root, fileName)
+                relPath = os.path.join(os.path.relpath(root, workDir), fileName).replace('\\', '/')
+                allFiles.append(relPath)
+                with open(filePath, 'r', encoding='utf-8') as f:
+                    fileDeps[relPath] = parseIncludes(f.read())
+
+mapSourceDirectory('include')
+mapSourceDirectory('src')
+
+# Transitive dependencies
+def listTransitiveDependencies(filePath, listedDeps, notFoundDeps):
+    deps = [ ]
+    if filePath not in listedDeps:
+        if filePath in fileDeps:
+            for dep in fileDeps[filePath]:
+                deps.extend(listTransitiveDependencies(dep, listedDeps, notFoundDeps))
+            if filePath not in listedDeps:
+                deps.append(filePath)
+                listedDeps.add(filePath)
+        else:
+            notFoundDeps.add(filePath)
+    return deps
+
+def listDependencies(paths):
+    listedDeps = set()
+    notFoundDeps = set()
+    deps = [ ]
+    for path in paths:
+        deps.extend(listTransitiveDependencies(path, listedDeps, notFoundDeps))
+    print('Not found:', notFoundDeps)
+    return deps
+
+# Organize files
+mainHeaders = [
+    'include/core/SkPath.h',
+    'include/pathops/SkPathOps.h'
+]
+
+publicHeaders = listDependencies(mainHeaders)
+publicHeaderSet = set(publicHeaders)
+orderedFiles = listDependencies(allFiles)
+
+privateHeaders = [ ]
+privateSources = [ ]
+
+for file in orderedFiles:
+    if file.lower().endswith('.cpp'):
+        privateSources.append(file)
+    elif file not in publicHeaderSet:
+        privateHeaders.append(file)
+
+# Generate all-in-one
+allInOneDir = os.path.join(workDir, 'all-in-one')
+os.makedirs(allInOneDir, exist_ok=True)
+
+header = """
+/*
+ * Copyright 2012 Google Inc.
+ *
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <climits>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <new>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
+#define SKNX_NO_SIMD
+"""
+
+source = """
+/*
+ * Copyright 2012 Google Inc.
+ *
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <array>
+#include <cassert>
+#include <cfloat>
+#include <cstdarg>
+#include <cstdlib>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "skia-simplify.h"
+
+#if defined(_WIN32) || defined(__SYMBIAN32__)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+#undef near
+#undef far
+#else
+#include <pthread.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#include <dispatch/dispatch.h>
+#else
+#include <malloc.h>
+#include <semaphore.h>
+#endif
+#endif
+"""
+
+reInitialComment = re.compile(r'^\s*/\*(.*?)\*/', re.DOTALL)
+reInitialGuard = re.compile(r'^\s*#ifndef\s+([A-Za-z0-9_]+)\s*\n\s*#define\s+([A-Za-z0-9_]+)\s')
+reEndGuard = re.compile(r'\n\s*#endif(\s+//.*)?\s*$')
+def sanitizeSource(fileName, src):
+    # Name collisions
+    if fileName.endswith('/SkCubics.cpp'):
+        src = src.replace('approximately_zero', 'skCubics_approximately_zero')
+    if fileName.endswith('/SkPath.cpp'):
+        src = src.replace('between', 'skPath_between')
+    if fileName.endswith('/SkGeometry.cpp'):
+        src = src.replace('between', 'skGeometry_between')
+    if fileName.endswith('/SkPathBuilder.cpp'):
+        src = src.replace('arc_is_lone_point', 'skPathBuilder_arc_is_lone_point')
+        src = src.replace('angles_to_unit_vectors', 'skPathBuilder_angles_to_unit_vectors')
+        src = src.replace('build_arc_conics', 'skPathBuilder_build_arc_conics')
+    if fileName.endswith('/SkPathOpsCubic.cpp'):
+        src = src.replace('PI', 'skPathOpsCubic_PI')
+    match = reInitialComment.match(src)
+    if match:
+        src = src[match.end():].lstrip()
+    src = '\n'.join([line for line in src.split('\n') if not re.match(r'^\s*#\s*(include\s.*|pragma\s+once)\s*$', line)])
+    initialMatch = reInitialGuard.match(src)
+    endMatch = reEndGuard.search(src)
+    if initialMatch and endMatch and initialMatch.group(1) == initialMatch.group(2):
+        src = src[:endMatch.start()][initialMatch.end():]
+    return src.strip()+'\n'
+
+def processFiles(fileList):
+    src = ''
+    for fileName in fileList:
+        filePath = os.path.join(workDir, fileName)
+        with open(filePath, 'r', encoding='utf-8') as f:
+            src += '\n'+sanitizeSource(fileName, f.read())
+    return src
+
+header += processFiles(publicHeaders)
+source += processFiles(privateHeaders)
+source += processFiles(privateSources)
+
+with open(os.path.join(allInOneDir, 'skia-simplify.h'), 'w', encoding='utf-8') as f:
+    f.write(header)
+with open(os.path.join(allInOneDir, 'skia-simplify.cpp'), 'w', encoding='utf-8') as f:
+    f.write(source)
