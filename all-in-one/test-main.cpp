@@ -4,7 +4,9 @@
 //void SkDebugf(const char format[], ...) { }
 
 int main() {
-    SkPath path;
-    Simplify(path, &path);
+    SkPath path0, path1;
+    SkParsePath::FromSVGString("M 0 0 L 1 2 L 2 0 Z", &path0);
+    Simplify(path0, &path1);
+    Op(path0, path1, kUnion_SkPathOp, &path0);
     return 0;
 }

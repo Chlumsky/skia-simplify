@@ -10,6 +10,7 @@ workDir = sys.argv[1] if len(sys.argv) > 1 else '.'
 reInclude = re.compile(r'#\s*include\s+[<"]([^>"]+)[>"]')
 allFiles = [ ]
 fileDeps = { }
+fileBlacklist = set()
 
 def parseIncludes(sourceCode):
     includes = [ ]
@@ -23,11 +24,15 @@ def mapSourceDirectory(dirName):
     for root, dirs, files in os.walk(dirPath):
         for fileName in files:
             if fileName.lower().endswith(('.h', '.hpp', '.c', '.cpp')):
-                filePath = os.path.join(root, fileName)
                 relPath = os.path.join(os.path.relpath(root, workDir), fileName).replace('\\', '/')
+                if relPath in fileBlacklist:
+                    continue
+                filePath = os.path.join(root, fileName)
                 allFiles.append(relPath)
                 with open(filePath, 'r', encoding='utf-8') as f:
                     fileDeps[relPath] = parseIncludes(f.read())
+
+fileBlacklist.add('src/core/SkOSFile.h')
 
 mapSourceDirectory('include')
 mapSourceDirectory('src')
@@ -58,7 +63,8 @@ def listDependencies(paths):
 # Organize files
 mainHeaders = [
     'include/core/SkPath.h',
-    'include/pathops/SkPathOps.h'
+    'include/pathops/SkPathOps.h',
+    'include/utils/SkParsePath.h'
 ]
 
 publicHeaders = listDependencies(mainHeaders)
@@ -160,6 +166,13 @@ def sanitizeSource(fileName, src):
         src = src.replace('between', 'skPath_between')
     if fileName.endswith('/SkGeometry.cpp'):
         src = src.replace('between', 'skGeometry_between')
+    if fileName.endswith('/SkParsePath.cpp'):
+        src = src.replace('is_between', 'skParsePath_is_between')
+        src = src.replace('is_digit', 'skParsePath_is_digit')
+        src = src.replace('is_sep', 'skParsePath_is_sep')
+        src = src.replace('is_ws', 'skParsePath_is_ws')
+        src = src.replace('skip_sep', 'skParsePath_skip_sep')
+        src = src.replace('skip_ws', 'skParsePath_skip_ws')
     if fileName.endswith('/SkPathBuilder.cpp'):
         src = src.replace('arc_is_lone_point', 'skPathBuilder_arc_is_lone_point')
         src = src.replace('angles_to_unit_vectors', 'skPathBuilder_angles_to_unit_vectors')
