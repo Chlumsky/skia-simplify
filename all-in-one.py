@@ -5,6 +5,7 @@ import re
 import shutil
 
 workDir = sys.argv[1] if len(sys.argv) > 1 else '.'
+withSvgParser = True
 
 # Build dependency tree
 reInclude = re.compile(r'#\s*include\s+[<"]([^>"]+)[>"]')
@@ -63,9 +64,10 @@ def listDependencies(paths):
 # Organize files
 mainHeaders = [
     'include/core/SkPath.h',
-    'include/pathops/SkPathOps.h',
-    'include/utils/SkParsePath.h'
+    'include/pathops/SkPathOps.h'
 ]
+if withSvgParser:
+    mainHeaders.append('include/utils/SkParsePath.h')
 
 publicHeaders = listDependencies(mainHeaders)
 publicHeaderSet = set(publicHeaders)
@@ -92,6 +94,12 @@ header = """
  * found in the LICENSE file.
  */
 
+/* THIS IS A SUBSET OF THE SKIA LIBRARY'S PATHOPS MODULE WITH ONLY THE FOLLOWING FUNCTIONALITY:
+ *   - Path simplification
+ *   - Path boolean operations
+ *   - Path parser from SVG representation
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -114,7 +122,20 @@ header = """
 #include <intrin.h>
 #endif
 
+#define TArray SKIA_TArray
+
 #define SKNX_NO_SIMD
+
+#ifdef SKIA_SIMPLIFY_NAMESPACE
+namespace SKIA_SIMPLIFY_NAMESPACE {
+#endif
+"""
+headerEnd = """
+#ifdef SKIA_SIMPLIFY_NAMESPACE
+} // namespace SKIA_SIMPLIFY_NAMESPACE
+#endif
+
+#undef TArray
 """
 
 source = """
@@ -135,6 +156,17 @@ source = """
 #include <string>
 #include <string_view>
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wundef"
+#pragma GCC diagnostic ignored "-Wunused"
+#pragma GCC diagnostic ignored "-Wundefined-internal"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4100 4127 4189 4267 4389 4456 4457 4458 4459 4668 4701 4706 4800 4996 5046 6246)
+#endif
+
 #include "skia-simplify.h"
 
 #if defined(_WIN32) || defined(__SYMBIAN32__)
@@ -152,6 +184,29 @@ source = """
 #include <malloc.h>
 #include <semaphore.h>
 #endif
+#endif
+
+#undef PI
+#define TArray SKIA_TArray
+#define Top SKIA_Top
+
+#ifdef SKIA_SIMPLIFY_NAMESPACE
+namespace SKIA_SIMPLIFY_NAMESPACE {
+#endif
+"""
+sourceEnd = """
+#ifdef SKIA_SIMPLIFY_NAMESPACE
+} // namespace SKIA_SIMPLIFY_NAMESPACE
+#endif
+
+#undef TArray
+#undef Top
+#undef ERROR
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
 #endif
 """
 
@@ -200,6 +255,10 @@ def processFiles(fileList):
 header += processFiles(publicHeaders)
 source += processFiles(privateHeaders)
 source += processFiles(privateSources)
+header += headerEnd
+source += sourceEnd
+
+source = source.replace('auto setComputedConvexity = [=](SkPathConvexity convexity)', 'auto setComputedConvexity = [=, this](SkPathConvexity convexity)')
 
 with open(os.path.join(allInOneDir, 'skia-simplify.h'), 'w', encoding='utf-8') as f:
     f.write(header)

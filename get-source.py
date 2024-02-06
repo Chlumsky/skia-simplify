@@ -10,6 +10,7 @@ if len(sys.argv) < 2:
 
 srcDir = sys.argv[1]
 dstDir = sys.argv[2] if len(sys.argv) > 2 else '.'
+withSvgParser = True
 
 # Build dependency tree
 reInclude = re.compile(r'#\s*include\s+[<"]([^>"]+)[>"]')
@@ -63,7 +64,6 @@ mainDependencies = [
     # Required functionality
     'src/core/SkPath.cpp',
     'src/pathops/SkPathOpsSimplify.cpp',
-    'src/utils/SkParsePath.cpp',
 
     # Internal dependencies of the above
     'src/base/SkArenaAlloc.cpp',
@@ -82,7 +82,6 @@ mainDependencies = [
     'src/base/SkUTF.cpp',
 
     'src/core/SkCubicClipper.cpp',
-    'src/core/SkData.cpp',
     'src/core/SkEdgeClipper.cpp',
     'src/core/SkGeometry.cpp',
     'src/core/SkIDChangeListener.cpp',
@@ -95,7 +94,6 @@ mainDependencies = [
     'src/core/SkPoint.cpp',
     'src/core/SkRect.cpp',
     'src/core/SkRRect.cpp',
-    'src/core/SkStream.cpp',
     'src/core/SkString.cpp',
     'src/core/SkStringUtils.cpp',
 
@@ -118,7 +116,6 @@ mainDependencies = [
     'src/pathops/SkPathOpsCurve.cpp',
     'src/pathops/SkPathOpsDebug.cpp',
     'src/pathops/SkPathOpsLine.cpp',
-    'src/pathops/SkPathOpsOp.cpp',
     'src/pathops/SkPathOpsQuad.cpp',
     'src/pathops/SkPathOpsRect.cpp',
     'src/pathops/SkPathOpsTSect.cpp',
@@ -127,10 +124,19 @@ mainDependencies = [
     'src/pathops/SkPathWriter.cpp',
     'src/pathops/SkReduceOrder.cpp',
 
-    'src/ports/SkMemory_malloc.cpp',
+    'src/ports/SkMemory_malloc.cpp'
+]
 
+svgParserDependencies = [
+    'src/utils/SkParsePath.cpp',
+    'src/core/SkData.cpp',
+    'src/core/SkStream.cpp',
+    'src/pathops/SkPathOpsOp.cpp',
     'src/utils/SkParse.cpp'
 ]
+
+if withSvgParser:
+    mainDependencies.extend(svgParserDependencies)
 
 allDependencies = listDependencies(mainDependencies)
 
