@@ -130,6 +130,11 @@ header = """
 namespace SKIA_SIMPLIFY_NAMESPACE {
 #endif
 """
+configEnd = """
+#if !defined(SkDebugf) && !defined(SKDEBUGF_IMPLEMENTED)
+#define SkDebugf(...) ((void) 0)
+#endif
+"""
 headerEnd = """
 #ifdef SKIA_SIMPLIFY_NAMESPACE
 } // namespace SKIA_SIMPLIFY_NAMESPACE
@@ -242,6 +247,8 @@ def sanitizeSource(fileName, src):
     endMatch = reEndGuard.search(src)
     if initialMatch and endMatch and initialMatch.group(1) == initialMatch.group(2):
         src = src[:endMatch.start()][initialMatch.end():]
+    if fileName.endswith('/SkUserConfig.h'):
+        src += configEnd
     return src.strip()+'\n'
 
 def processFiles(fileList):
