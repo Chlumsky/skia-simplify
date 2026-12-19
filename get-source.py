@@ -36,6 +36,20 @@ def mapSourceDirectory(dirName):
 mapSourceDirectory('include')
 mapSourceDirectory('src')
 
+# Includes which are only reachable in code always disabled by the preprocessor
+ignoredIncludes = {
+    # Inside #if DEBUG_DUMP_VERIFY, which is always 0 because FORCE_RELEASE is hard-coded to 1
+    'src/pathops/SkPathOpsDebug.cpp': [
+        'include/core/SkBitmap.h',
+        'include/core/SkCanvas.h',
+        'include/core/SkPaint.h',
+        'include/core/SkRegion.h'
+    ]
+}
+for filePath, ignored in ignoredIncludes.items():
+    if filePath in fileDeps:
+        fileDeps[filePath] = [dep for dep in fileDeps[filePath] if dep not in ignored]
+
 # Transitive dependencies
 def listTransitiveDependencies(filePath, listedDeps, notFoundDeps):
     deps = [ ]
@@ -66,20 +80,20 @@ mainDependencies = [
     'src/pathops/SkPathOpsSimplify.cpp',
 
     # Internal dependencies of the above
-    'src/base/SkArenaAlloc.cpp',
-    'src/base/SkBezierCurves.cpp',
-    'src/base/SkBuffer.cpp',
-    'src/base/SkCubics.cpp',
-    'src/base/SkContainers.cpp',
-    'src/base/SkFloatingPoint.cpp',
-    'src/base/SkMalloc.cpp',
-    'src/base/SkQuads.cpp',
-    'src/base/SkSafeMath.cpp',
-    'src/base/SkSemaphore.cpp',
-    'src/base/SkTDArray.cpp',
-    'src/base/SkThreadID.cpp',
-    'src/base/SkUtils.cpp',
-    'src/base/SkUTF.cpp',
+    'src/core/SkArenaAlloc.cpp',
+    'src/core/SkBezierCurves.cpp',
+    'src/core/SkBuffer.cpp',
+    'src/core/SkCubics.cpp',
+    'src/core/SkContainers.cpp',
+    'src/core/SkFloatingPoint.cpp',
+    'src/core/SkMalloc.cpp',
+    'src/core/SkQuads.cpp',
+    'src/core/SkSafeMath.cpp',
+    'src/core/SkSemaphore.cpp',
+    'src/core/SkTDArray.cpp',
+    'src/core/SkThreadID.cpp',
+    'src/core/SkUtils.cpp',
+    'src/core/SkUTF.cpp',
 
     'src/core/SkCubicClipper.cpp',
     'src/core/SkEdgeClipper.cpp',
@@ -89,8 +103,13 @@ mainDependencies = [
     'src/core/SkM44.cpp',
     'src/core/SkMatrix.cpp',
     'src/core/SkMatrixInvert.cpp',
-    'src/core/SkPathRef.cpp',
     'src/core/SkPathBuilder.cpp',
+    'src/core/SkPathData.cpp',
+    'src/core/SkPathDump.cpp',
+    'src/core/SkPathIter.cpp',
+    'src/core/SkPathPriv.cpp',
+    'src/core/SkPathRaw.cpp',
+    'src/core/SkPathRawShapes.cpp',
     'src/core/SkPoint.cpp',
     'src/core/SkRect.cpp',
     'src/core/SkRRect.cpp',
@@ -140,17 +159,78 @@ if withSvgParser:
 
 allDependencies = listDependencies(mainDependencies)
 
+# Modifications of copied source files
+def patchFailed(fileName, message):
+    print('Error: Failed to patch '+fileName+': '+message)
+    print('The Skia source code has probably changed, the patch in get-source.py needs to be updated.')
+    sys.exit(1)
+
+def removeBlock(fileName, src, start, end):
+    # Removes text from start (inclusive) up to end (exclusive)
+    startPos = src.find(start)
+    if startPos < 0:
+        patchFailed(fileName, 'block start "'+start+'" not found')
+    endPos = src.find(end, startPos)
+    if endPos < 0:
+        patchFailed(fileName, 'block end "'+end+'" not found')
+    return src[:startPos]+src[endPos:]
+
+def patchUserConfig(fileName, src):
+    # Logging functions are disabled because their implementation is platform-specific
+    src, count = re.subn(r'^//\s*#define\s+SkDebugf\(\.\.\.\).*$', '#define SkDebugf(...) ((void) 0)\n#define SkLog(...) ((void) 0)', src, flags=re.MULTILINE)
+    if count != 1:
+        patchFailed(fileName, 'SkDebugf definition placeholder not found')
+    return src
+
+# File system functions declared in SkOSFile.h are implemented in platform-specific files, which are not included
+def removeFileSystemCode(fileName, src):
+    if fileName == 'src/core/SkData.cpp':
+        src = removeBlock(fileName, src, '// assumes fPtr was allocated with sk_fmmap', 'sk_sp<SkData> SkData::MakeWithCString')
+    elif fileName == 'src/core/SkStream.cpp':
+        separator = '///////////////////////////////////////////////////////////////////////////////\n\n'
+        src = removeBlock(fileName, src, 'SkFILEStream::SkFILEStream(', separator+'static sk_sp<SkData> newFromParams')
+        src = src.replace(separator+separator+'static sk_sp<SkData> newFromParams', separator+'static sk_sp<SkData> newFromParams', 1)
+        src = removeBlock(fileName, src, 'SkFILEWStream::SkFILEWStream(', 'static inline void sk_memcpy_4bytes')
+        src = removeBlock(fileName, src, 'static sk_sp<SkData> mmap_filename(', 'namespace SkStreamPriv {')
+    with open(os.path.join(srcDir, 'src/core/SkOSFile.h'), 'r', encoding='utf-8') as f:
+        osFileFunctions = set(re.findall(r'\b(sk_\w+)\s*\(', f.read()))
+    remaining = sorted(fn for fn in osFileFunctions if re.search(r'\b'+fn+r'\s*\(', src))
+    if remaining:
+        patchFailed(fileName, 'file system functions still referenced: '+', '.join(remaining))
+    return src
+
+sourcePatches = {
+    'include/config/SkUserConfig.h': patchUserConfig,
+    'src/core/SkData.cpp': removeFileSystemCode,
+    'src/core/SkStream.cpp': removeFileSystemCode
+}
+
 # Copy files and their dependencies
 filesCopied = 0
 filesSkipped = 0
+filesPatched = 0
 for dep in allDependencies:
     srcPath = os.path.join(srcDir, dep)
     dstPath = os.path.join(dstDir, dep)
     dstPathDir = os.path.dirname(dstPath)
     os.makedirs(dstPathDir, exist_ok=True)
     if not os.path.exists(dstPath):
-        shutil.copy2(srcPath, dstPath)
+        if dep in sourcePatches:
+            with open(srcPath, 'r', encoding='utf-8', newline='') as f:
+                src = f.read()
+            crlf = '\r\n' in src
+            src = sourcePatches[dep](dep, src.replace('\r\n', '\n'))
+            if crlf:
+                src = src.replace('\n', '\r\n')
+            with open(dstPath, 'w', encoding='utf-8', newline='') as f:
+                f.write(src)
+            filesPatched += 1
+        else:
+            shutil.copy2(srcPath, dstPath)
         filesCopied += 1
     else:
         filesSkipped += 1
-print('Copied '+str(filesCopied)+' files ('+str(filesSkipped)+' skipped)')
+missingPatches = [fileName for fileName in sourcePatches if fileName not in allDependencies]
+if missingPatches:
+    print('Warning: Files to be patched are not among dependencies:', missingPatches)
+print('Copied '+str(filesCopied)+' files ('+str(filesSkipped)+' skipped, '+str(filesPatched)+' patched)')

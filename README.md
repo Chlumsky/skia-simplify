@@ -19,7 +19,7 @@ do the following:
 
 1. Clone Skia's source [repository](https://github.com/google/skia/)
 to a folder (which we will call `skia-source`).
-    - Note: We have been using the `chrome/m120` branch.
+    - Note: We are currently using the `chrome/m160` branch.
 2. Execute the Python script `get-source.py` with two additional arguments:
 `skia-source` directory and `skia-simplify` output directory.
     - This will filter the source files and only copy the subset to `skia-simplify`.
@@ -27,12 +27,20 @@ to a folder (which we will call `skia-source`).
     - **Beware**: If your version of the Skia library
     or its file structure is too different,
     it may be necessary to modify the Python script.
+    - Files which already exist in the output directory are not overwritten,
+    so start with an output directory without `include` and `src`.
 
-To successfully compile the sources into a library,
-you need to implement the function `SkDebugf`
-or redefine it in `include/config/SkUserConfig.h`.
+Besides copying, the script makes the following modifications
+so that the sources compile without any platform-specific parts of Skia:
+- In `include/config/SkUserConfig.h`, the logging functions `SkDebugf` and `SkLog`
+are defined to do nothing. You may redefine them there.
+- File system dependent code is removed from `src/core/SkData.cpp`
+(`MakeFromFILE`, `MakeFromFileName`, `MakeFromFD`)
+and `src/core/SkStream.cpp` (`SkFILEStream`, `SkFILEWStream`, `SkStream::MakeFromFile`).
+These remain declared in the headers but must not be used.
+
 Then you can simply pass all of the CPP files in `src` to a compiler
-with C++17 enabled.
+with C++20 enabled.
 
 ## All-in-one version
 

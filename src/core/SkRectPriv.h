@@ -1,5 +1,5 @@
 /*
- * Copyright 2018 Google Inc.
+ * Copyright 2018 Google LLC
  *
  * Use of this source code is governed by a BSD-style license that can be
  * found in the LICENSE file.
@@ -9,7 +9,8 @@
 #define SkRectPriv_DEFINED
 
 #include "include/core/SkRect.h"
-#include "src/base/SkMathPriv.h"
+#include "src/core/SkMathPriv.h"
+#include "src/core/SkVx.h"
 
 class SkM44;
 class SkMatrix;
@@ -57,11 +58,6 @@ public:
                SkFitsInFixed(r.fRight) && SkFitsInFixed(r.fBottom);
     }
 
-    static bool Is16Bit(const SkIRect& r) {
-        return  SkTFitsIn<int16_t>(r.fLeft)  && SkTFitsIn<int16_t>(r.fTop) &&
-                SkTFitsIn<int16_t>(r.fRight) && SkTFitsIn<int16_t>(r.fBottom);
-    }
-
     // Returns r.width()/2 but divides first to avoid width() overflowing.
     static constexpr float HalfWidth(const SkRect& r) {
         return sk_float_midpoint(-r.fLeft, r.fRight);
@@ -91,8 +87,22 @@ public:
     }
 
     // Returns true if the quadrilateral formed by transforming the four corners of 'a' contains 'b'
-    static bool QuadContainsRect(const SkMatrix& m, const SkIRect& a, const SkIRect& b);
-    static bool QuadContainsRect(const SkM44& m, const SkRect& a, const SkRect& b);
+    // 'tol' is in the same coordinate space as 'b', to treat 'b' as 'tol' units inset.
+    //
+    // The test is evaluated relative to an integer origin near the center of 'b', so it stays
+    // precise when 'b' and the mapped 'a' are far from the origin but near each other. To benefit
+    // from this, apply any sub-pixel inset of 'b' via 'tol' instead of before calling. If 'b' is
+    // not finite, 'b' is never considered contained.
+    static bool QuadContainsRect(const SkMatrix& m,
+                                 const SkIRect& a,
+                                 const SkIRect& b,
+                                 float tol=0.f);
+    static bool QuadContainsRect(const SkM44& m, const SkRect& a, const SkRect& b, float tol=0.f);
+    // Like QuadContainsRect() but returns the edge test masks ordered T, R, B, L. Per-edge masks
+    // are only meaningful when all four corners of inset 'b' map in front of the projection plane
+    // (preimage w' > 0); otherwise all lanes return false (0).
+    static skvx::int4 QuadContainsRectMask(const SkM44& m, const SkRect& a, const SkRect& b,
+                                           float tol=0.f);
 
     // Assuming 'src' does not intersect 'dst', returns the edge or corner of 'src' that is closest
     // to 'dst', e.g. the pixels that would be sampled from 'src' when clamp-tiled into 'dst'.

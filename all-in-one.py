@@ -103,9 +103,11 @@ header = """
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -114,6 +116,8 @@ header = """
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
+#include <span>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -124,15 +128,21 @@ header = """
 
 #define TArray SKIA_TArray
 
-#define SKNX_NO_SIMD
+#define SKVX_DISABLE_SIMD
 
 #ifdef SKIA_SIMPLIFY_NAMESPACE
+#define SKIA_SIMPLIFY_SCOPE ::SKIA_SIMPLIFY_NAMESPACE::
 namespace SKIA_SIMPLIFY_NAMESPACE {
+#else
+#define SKIA_SIMPLIFY_SCOPE ::
 #endif
 """
 configEnd = """
 #if !defined(SkDebugf) && !defined(SKDEBUGF_IMPLEMENTED)
 #define SkDebugf(...) ((void) 0)
+#endif
+#if !defined(SkLog) && !defined(SKLOG_IMPLEMENTED)
+#define SkLog(...) ((void) 0)
 #endif
 """
 headerEnd = """
@@ -141,6 +151,7 @@ headerEnd = """
 #endif
 
 #undef TArray
+#undef SKIA_SIMPLIFY_SCOPE
 """
 
 source = """
@@ -151,15 +162,16 @@ source = """
  * found in the LICENSE file.
  */
 
-#include <array>
+#include <bit>
 #include <cassert>
 #include <cfloat>
-#include <cstdarg>
 #include <cstdlib>
 #include <cstdio>
-#include <optional>
+#include <functional>
+#include <numeric>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -196,7 +208,10 @@ source = """
 #define Top SKIA_Top
 
 #ifdef SKIA_SIMPLIFY_NAMESPACE
+#define SKIA_SIMPLIFY_SCOPE ::SKIA_SIMPLIFY_NAMESPACE::
 namespace SKIA_SIMPLIFY_NAMESPACE {
+#else
+#define SKIA_SIMPLIFY_SCOPE ::
 #endif
 """
 sourceEnd = """
@@ -207,6 +222,7 @@ sourceEnd = """
 #undef TArray
 #undef Top
 #undef ERROR
+#undef SKIA_SIMPLIFY_SCOPE
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -214,6 +230,15 @@ sourceEnd = """
 #pragma warning(pop)
 #endif
 """
+
+namespaceEnd = """#ifdef SKIA_SIMPLIFY_NAMESPACE
+} // namespace SKIA_SIMPLIFY_NAMESPACE
+#endif
+"""
+namespaceBegin = """
+#ifdef SKIA_SIMPLIFY_NAMESPACE
+namespace SKIA_SIMPLIFY_NAMESPACE {
+#endif"""
 
 reInitialComment = re.compile(r'^\s*/\*(.*?)\*/', re.DOTALL)
 reInitialGuard = re.compile(r'^\s*#ifndef\s+([A-Za-z0-9_]+)\s*\n\s*#define\s+([A-Za-z0-9_]+)\s')
@@ -238,7 +263,16 @@ def sanitizeSource(fileName, src):
         src = src.replace('angles_to_unit_vectors', 'skPathBuilder_angles_to_unit_vectors')
         src = src.replace('build_arc_conics', 'skPathBuilder_build_arc_conics')
     if fileName.endswith('/SkPathOpsCubic.cpp'):
-        src = src.replace('PI', 'skPathOpsCubic_PI')
+        src = re.sub(r'\bPI\b', 'skPathOpsCubic_PI', src)
+    # Global namespace qualifiers break SKIA_SIMPLIFY_NAMESPACE
+    src = re.sub(r'(?<![\w:>])::(sk_is_trivially_relocatable|between)\b', r'SKIA_SIMPLIFY_SCOPE \1', src)
+    if fileName.endswith('/partition_alloc/noop/raw_ptr.h'):
+        # Specializations in namespace std must be placed outside of SKIA_SIMPLIFY_NAMESPACE
+        stdStart = src.index('namespace std {')
+        stdEnd = src.index('}  // namespace std', stdStart)+len('}  // namespace std')
+        stdBlock = src[stdStart:stdEnd].replace('::raw_ptr<', 'raw_ptr<')
+        stdBlock = re.sub(r'(?<![\w:])(raw_ptr|RawPtrTraits)\b', r'SKIA_SIMPLIFY_SCOPE \1', stdBlock)
+        src = src[:stdStart]+namespaceEnd+stdBlock+namespaceBegin+src[stdEnd:]
     match = reInitialComment.match(src)
     if match:
         src = src[match.end():].lstrip()
